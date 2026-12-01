@@ -5,8 +5,8 @@ type Stats struct {
 	Allowed int64 `json:"allowed"`
 	Denied int64 `json:"denied"`
 	RejectionRate string `json:"rejection_rate"`
-    ActiveClients int `json:"active_clients"`
-    PerClient map[string]ClientStats `json:"per_client"`
+    ActiveClients int `json:"active_clients,omitempty"`
+    PerClient map[string]ClientStats `json:"per_client,omitempty"`
 
 }
 type ClientStats struct {

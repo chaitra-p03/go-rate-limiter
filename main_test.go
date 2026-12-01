@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
+	"time"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"rateLimiter/internal"
 )
 
@@ -55,5 +57,30 @@ func TestCheckRouteIsNotRegistered(t *testing.T) {
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("/check: got %d, want %d",
 			response.Code, http.StatusNotFound)
+	}
+}
+
+func TestRouterUsesRedis(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+
+	store := internal.NewRedisStore(client, time.Minute)
+	limiter := internal.NewRatelimiterManagerWithStore(store)
+	router := newRouter(limiter, 1, 0) // One token; no refill.
+
+	request := func() int {
+		req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+		req.Header.Set("X-API-Key", "alice")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		return response.Code
+	}
+
+	if got := request(); got != http.StatusOK {
+		t.Fatalf("first request: got %d, want 200", got)
+	}
+	if got := request(); got != http.StatusTooManyRequests {
+		t.Fatalf("second request: got %d, want 429", got)
 	}
 }

@@ -12,10 +12,6 @@ type Store interface {
 		identifier string,
 		capacity, refillRate float64,
 	) (bool, float64, error)
-
-	GetRemaining(identifier string) float64
-	Cleanup(maxIdle time.Duration)
-	Snapshot() map[string]ClientStats
 }
 
 type MemoryStore struct {

@@ -69,28 +69,42 @@ func (rl *RatelimiterManager) Allow(
 }
 
 func (rl *RatelimiterManager) GetRemaining(identifier string) float64 {
-	return rl.store.GetRemaining(identifier)
+	if store, ok := rl.store.(interface {
+		GetRemaining(string) float64
+	}); ok {
+		return store.GetRemaining(identifier)
+	}
+	return 0
 }
 
 func (rl *RatelimiterManager) StartCleanup(
 	cleanupInterval, maxIdle time.Duration,
 ) {
-	ticker := time.NewTicker(cleanupInterval)
+	cleaner, ok := rl.store.(interface {
+		Cleanup(time.Duration)
+	})
+	if !ok {
+		return // Redis keys expire using their TTL.
+	}
 
+	ticker := time.NewTicker(cleanupInterval)
 	go func() {
 		log.Printf(
 			"Cleanup started: interval=%v, maxIdle=%v",
-			cleanupInterval,
-			maxIdle,
+			cleanupInterval, maxIdle,
 		)
 		for range ticker.C {
-			rl.store.Cleanup(maxIdle)
+			cleaner.Cleanup(maxIdle)
 		}
 	}()
 }
 
 func (rl *RatelimiterManager) cleanup(maxIdle time.Duration) {
-	rl.store.Cleanup(maxIdle)
+	if cleaner, ok := rl.store.(interface {
+		Cleanup(time.Duration)
+	}); ok {
+		cleaner.Cleanup(maxIdle)
+	}
 }
 
 func (rl *RatelimiterManager) GetStats() Stats {
@@ -103,7 +117,12 @@ func (rl *RatelimiterManager) GetStats() Stats {
 		rate = float64(denied) / float64(total) * 100
 	}
 
-	perClient := rl.store.Snapshot()
+	perClient := map[string]ClientStats{}
+	if store, ok := rl.store.(interface {
+		Snapshot() map[string]ClientStats
+	}); ok {
+		perClient = store.Snapshot()
+	}
 
 	return Stats{
 		Total:         total,

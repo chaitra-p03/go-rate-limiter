@@ -1,19 +1,37 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"rateLimiter/internal"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
-	limiter := internal.NewratelimiterManager()
-	limiter.StartCleanup(time.Minute, 10*time.Minute)
+	addr := os.Getenv("REDIS_ADDR")
+	if addr == "" {
+		addr = "localhost:6379"
+	}
 
-	log.Println("Rate limiter starting on :8080")
-	log.Fatal(http.ListenAndServe(":8080", newRouter(limiter, 10, 1)))
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		log.Fatalf("cannot connect to Redis at %s: %v", addr, err)
+	}
+
+	store := internal.NewRedisStore(client, 10*time.Minute)
+	limiter := internal.NewRatelimiterManagerWithStore(store)
+
+	log.Println("Rate limiter starting on :18080")
+	log.Fatal(http.ListenAndServe(":18080", newRouter(limiter, 10, 1)))
 }
 
 // Passing in the limiter and policy lets tests build a router
