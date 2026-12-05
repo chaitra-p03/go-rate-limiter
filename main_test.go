@@ -1,13 +1,13 @@
 package main
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"testing"
-	"time"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"net/http"
+	"net/http/httptest"
 	"rateLimiter/internal"
+	"testing"
+	"time"
 )
 
 func TestRouterLimitsDataButKeepsStatsAvailable(t *testing.T) {
@@ -82,5 +82,70 @@ func TestRouterUsesRedis(t *testing.T) {
 	}
 	if got := request(); got != http.StatusTooManyRequests {
 		t.Fatalf("second request: got %d, want 429", got)
+	}
+}
+
+func TestConcurrentRoutersShareRedisQuota(t *testing.T) {
+	server := miniredis.RunT(t)
+
+	client1 := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	client2 := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() {
+		_ = client1.Close()
+		_ = client2.Close()
+	})
+
+	router1 := newRouter(
+		internal.NewRatelimiterManagerWithStore(
+			internal.NewRedisStore(client1, time.Minute),
+		),
+		20, 0, // 20 tokens, no refill
+	)
+	router2 := newRouter(
+		internal.NewRatelimiterManagerWithStore(
+			internal.NewRedisStore(client2, time.Minute),
+		),
+		20, 0,
+	)
+
+	const requests = 100
+	results := make(chan int, requests)
+	start := make(chan struct{})
+
+	for i := 0; i < requests; i++ {
+		router := router1
+		if i%2 == 1 {
+			router = router2
+		}
+
+		go func(handler http.Handler) {
+			<-start // Wait until all requests are ready.
+
+			req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+			req.Header.Set("X-API-Key", "same-client")
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, req)
+			results <- response.Code
+		}(router)
+	}
+
+	close(start) // Release all 100 requests.
+
+	allowed, denied := 0, 0
+	for i := 0; i < requests; i++ {
+		switch code := <-results; code {
+		case http.StatusOK:
+			allowed++
+		case http.StatusTooManyRequests:
+			denied++
+		default:
+			t.Fatalf("unexpected response status: %d", code)
+		}
+	}
+
+	if allowed != 20 || denied != 80 {
+		t.Fatalf("got %d allowed and %d denied; want 20 and 80",
+			allowed, denied)
 	}
 }
