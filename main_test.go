@@ -60,31 +60,6 @@ func TestCheckRouteIsNotRegistered(t *testing.T) {
 	}
 }
 
-func TestRouterUsesRedis(t *testing.T) {
-	server := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
-	defer client.Close()
-
-	store := internal.NewRedisStore(client, time.Minute)
-	limiter := internal.NewRatelimiterManagerWithStore(store)
-	router := newRouter(limiter, 1, 0) // One token; no refill.
-
-	request := func() int {
-		req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
-		req.Header.Set("X-API-Key", "alice")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		return response.Code
-	}
-
-	if got := request(); got != http.StatusOK {
-		t.Fatalf("first request: got %d, want 200", got)
-	}
-	if got := request(); got != http.StatusTooManyRequests {
-		t.Fatalf("second request: got %d, want 429", got)
-	}
-}
-
 func TestConcurrentRoutersShareRedisQuota(t *testing.T) {
 	server := miniredis.RunT(t)
 
@@ -147,5 +122,35 @@ func TestConcurrentRoutersShareRedisQuota(t *testing.T) {
 	if allowed != 20 || denied != 80 {
 		t.Fatalf("got %d allowed and %d denied; want 20 and 80",
 			allowed, denied)
+	}
+}
+
+func TestRouterUsesRedis(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+
+	store := internal.NewRedisStore(client, time.Minute)
+	router := newRouter(internal.NewRatelimiterManagerWithStore(store), 1, 0)
+
+	request := func() int {
+		req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+		req.Header.Set("X-API-Key", "alice")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		return response.Code
+	}
+
+	if got := request(); got != http.StatusOK {
+		t.Fatalf("first request: got %d, want 200", got)
+	}
+	if got := request(); got != http.StatusTooManyRequests {
+		t.Fatalf("second request: got %d, want 429", got)
+	}
+
+	server.Close()
+
+	if got := request(); got != http.StatusServiceUnavailable {
+		t.Fatalf("after Redis stops: got %d, want 503", got)
 	}
 }
