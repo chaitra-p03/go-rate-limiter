@@ -3,16 +3,26 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
+	"github.com/redis/go-redis/v9"
 	"log"
 	"net/http"
 	"os"
 	"rateLimiter/internal"
+	"strconv"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
 func main() {
+	port := flag.Int("port", 18080, "HTTP port")
+	capacity := flag.Float64("capacity", 10, "tokens per client")
+	refill := flag.Float64("refill", 1, "tokens added per second")
+	flag.Parse()
+
+	if *capacity < 1 || *refill < 0 {
+		log.Fatal("capacity must be at least 1 and refill cannot be negative")
+	}
+
 	addr := os.Getenv("REDIS_ADDR")
 	if addr == "" {
 		addr = "localhost:6379"
@@ -30,8 +40,9 @@ func main() {
 	store := internal.NewRedisStore(client, 10*time.Minute)
 	limiter := internal.NewRatelimiterManagerWithStore(store)
 
-	log.Println("Rate limiter starting on :18080")
-	log.Fatal(http.ListenAndServe(":18080", newRouter(limiter, 10, 1)))
+	listenAddr := ":" + strconv.Itoa(*port)
+	log.Printf("Rate limiter starting on %s", listenAddr)
+	log.Fatal(http.ListenAndServe(listenAddr, newRouter(limiter, *capacity, *refill)))
 }
 
 // Passing in the limiter and policy lets tests build a router
